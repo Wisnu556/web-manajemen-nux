@@ -1,94 +1,25 @@
-# Ruang Harian
+Project Ruang Harian
+   Ruang Harian merupakan sebuah website berbasis web yang dirancang untuk membantu pengguna mengelola aktivitas sehari-hari sekaligus mengatur keuangan pribadi dalam satu platform. Website ini menggabungkan dua fungsi utama, yaitu manajemen tugas (Task Management) dan pencatatan keuangan (Personal Finance Management), sehingga pengguna dapat mengatur pekerjaan, menentukan prioritas, memantau perkembangan tugas, serta mengelola pemasukan dan pengeluaran dengan lebih terstruktur.
+   Dalam fitur manajemen tugas, pengguna dapat menambahkan daftar pekerjaan, menentukan tingkat prioritas, memberikan kategori, menetapkan deadline, serta memantau status penyelesaian tugas. Tersedia juga fitur pencarian dan penyaringan tugas untuk memudahkan pengguna menemukan pekerjaan tertentu. Website ini turut menyediakan indikator progres agar pengguna dapat mengetahui perkembangan tugas yang telah diselesaikan.
+   Selain itu, terdapat fitur manajemen keuangan yang memungkinkan pengguna mencatat pemasukan dan pengeluaran, melihat saldo saat ini, mengelompokkan transaksi berdasarkan kategori, serta menentukan batas anggaran bulanan. Dengan adanya fitur tersebut, pengguna dapat memantau kondisi keuangan dan mengontrol pengeluaran agar lebih terencana.
+   Website ini juga dilengkapi dengan fitur akun untuk pendaftaran dan masuk pengguna serta penyimpanan data secara otomatis pada fitur yang didukung. Secara keseluruhan, Ruang Harian dibuat sebagai solusi digital sederhana dan praktis untuk meningkatkan produktivitas, kedisiplinan, serta kesadaran dalam mengelola keuangan sehari-hari.
+   
+Fitur Utama Website
+-Fitur	Fungsi Manajemen Tugas	Mencatat dan mengelola aktivitas harian.
+-Prioritas Tugas	Menentukan tingkat kepentingan pekerjaan.
+-Deadline	Mengatur batas waktu penyelesaian tugas.
+-Progress Tugas	Memantau jumlah tugas yang selesai.
+-Pencatatan Keuangan	Mencatat pemasukan dan pengeluaran.
+-Kategori Transaksi	Mengelompokkan transaksi keuangan.
+-Anggaran Bulanan	Menentukan batas pengeluaran.
+-Riwayat Transaksi	Melihat catatan pemasukan dan pengeluaran.
 
-PWA untuk mengelola tugas dan keuangan pribadi: bisa dipakai offline, dipasang seperti aplikasi di HP, dan opsional disinkronkan lewat Supabase.
+Tujuan Pembuatan Website
+1. Membantu pengguna mengatur aktivitas sehari-hari agar lebih terorganisir.
+2. Mempermudah pencatatan dan pemantauan keuangan pribadi.
+3. Meningkatkan kedisiplinan dalam menyelesaikan tugas.
+4. Membantu pengguna mengontrol pengeluaran melalui anggaran.
+5. Menggabungkan pengelolaan waktu dan keuangan dalam satu platform.
 
-## Isi folder
-
-| Berkas | Fungsi |
-| --- | --- |
-| `index.html` | Halaman aplikasi (satu-satunya halaman) |
-| `style.css` | Semua tampilan: token warna, komponen, mode gelap, responsif |
-| `script.js` | Semua logika: tugas, keuangan, simpan lokal, filter, tema, pengingat, sinkronisasi |
-| `service-worker.js` | Mode offline + cache |
-| `manifest.webmanifest` | Data aplikasi saat dipasang di HP |
-| `fonts/` | Font DM Sans & Manrope (di-host sendiri, tidak perlu internet) |
-| `icon.svg`, `icon-192.png`, `icon-512.png` | Ikon aplikasi |
-| `supabase.sql` | Skema database kalau mau mengaktifkan sinkronisasi |
-
----
-
-## 1. Supaya bisa dibuka dari HP
-
-Service worker dan tombol "pasang aplikasi" **hanya jalan di HTTPS atau localhost**. Jadi kalau dibuka lewat IP lokal (`http://192.168.x.x`) aplikasinya tetap tampil, tapi mode offline dan install tidak aktif. Untuk pengalaman penuh, taruh di hosting HTTPS gratis.
-
-### Cara paling cepat — Netlify Drop (tanpa terminal)
-
-1. Buka <https://app.netlify.com/drop>
-2. Seret **isi** folder `proyek iseng iseng` (bukan foldernya) ke halaman itu.
-3. Setelah selesai, kamu dapat alamat seperti `https://nama-acak.netlify.app`.
-4. Buka `https://nama-acak.netlify.app/` dari HP.
-
-Halaman utama sudah memakai `index.html`, sesuai standar hosting statis.
-
-### Cara lain — GitHub Pages
-
-1. Buat repository baru di GitHub, unggah semua isi folder ini.
-2. Masuk **Settings → Pages**, pilih branch `main` dan folder `/ (root)`, simpan.
-3. Tunggu 1–2 menit, alamatnya jadi `https://username.github.io/nama-repo/`.
-
-### Uji di komputer sendiri
-
-```bash
-python -m http.server 8765 --directory "proyek iseng iseng"
-```
-
-Lalu buka <http://127.0.0.1:8765/>. `127.0.0.1` dianggap aman, jadi service worker tetap aktif.
-
----
-
-## 2. Memasang di HP (biar seperti aplikasi)
-
-**Android (Chrome / Edge):** buka alamatnya → ketuk tombol ⤓ di kanan atas (tombol pasang muncul otomatis) → **Pasang**. Bisa juga lewat menu ⋮ → *Tambahkan ke layar utama*.
-
-**iPhone / iPad (Safari):** buka alamatnya → ketuk ikon **Bagikan** → **Tambahkan ke Layar Utama**. Safari tidak punya tombol pasang otomatis; tombol ⤓ di aplikasi hanya jadi pengingat.
-
-**Desktop (Chrome / Edge):** ikon pasang muncul di kanan address bar, atau menu ⋮ → *Install Kumpulan Tugas*.
-
-Setelah dipasang, aplikasi punya ikon sendiri, terbuka tanpa address bar, dan **tetap jalan tanpa internet**.
-
----
-
-## 3. Sinkronisasi lintas perangkat (opsional)
-
-Tanpa langkah ini aplikasi tetap berfungsi penuh, hanya datanya tersimpan di masing-masing perangkat.
-
-1. Buat proyek di <https://supabase.com> (gratis).
-2. Buka **SQL Editor**, tempel seluruh isi `supabase.sql`, lalu **Run**.
-3. Buka **Project Settings → API**, salin **Project URL** dan **anon public key**.
-4. Isi keduanya di `script.js` bagian paling atas:
-
-   ```js
-   const CONFIG = {
-     supabaseUrl: "https://xxxxx.supabase.co",
-     supabaseAnonKey: "eyJhbGciOi...",
-     ...
-   };
-   ```
-
-5. Unggah ulang. Panel "Sinkronisasi" akan muncul dan kamu bisa daftar/masuk dengan email.
-
-Kalau dua nilai itu dibiarkan kosong, panel akun otomatis disembunyikan — tidak ada tombol mati yang bikin bingung.
-
----
-
-## 4. Kalau mengubah file
-
-Naikkan `CACHE_VERSION` di `service-worker.js` (misalnya `"v3"` → `"v4"`) setiap kali `index.html`, `style.css`, atau `script.js` diubah. Tanpa itu, perangkat yang sudah pernah membuka aplikasi akan terus memakai salinan lama dari cache.
-
-Kalau menambah berkas baru (misalnya gambar), tambahkan juga ke array `APP_SHELL` di `service-worker.js`, karena hanya berkas di daftar itu yang tersedia saat offline.
-
----
-
-## 5. Data pengguna
-
-Tugas disimpan di `localStorage` browser dengan kunci `ruang-tugas-items`. Menghapus data situs di browser akan menghapus semua tugas yang belum tersinkron, jadi aktifkan sinkronisasi kalau datanya penting.
+Deskripsi Singkat untuk Presentasi
+   Ruang Harian adalah website manajemen produktivitas dan keuangan pribadi yang dirancang untuk membantu pengguna mengatur kegiatan sehari-hari secara lebih efektif. Website ini memiliki dua fitur utama, yaitu manajemen tugas untuk mencatat, menentukan prioritas, dan memantau penyelesaian pekerjaan, serta manajemen keuangan untuk mencatat pemasukan, pengeluaran, dan mengatur anggaran bulanan. Dengan menggabungkan kedua fitur tersebut, Ruang Harian diharapkan dapat membantu pengguna menjadi lebih produktif, terorganisir, dan bijak dalam mengelola keuangan.
