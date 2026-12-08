@@ -4,7 +4,7 @@
    menerima versi baru, bukan versi lama dari cache.
    ========================================================================= */
 
-const CACHE_VERSION = "v32";
+const CACHE_VERSION = "v33";
 const CACHE_NAME = `kumpulan-tugas-${CACHE_VERSION}`;
 
 /* Semua path relatif terhadap lokasi service worker agar tetap benar saat
@@ -21,8 +21,12 @@ const APP_SHELL = [
   "./fonts/manrope.woff2"
 ];
 
-const OFFLINE_URL = "./index.html";
+const OFFLINE_PATH = "./index.html";
 const NETWORK_TIMEOUT_MS = 4000;
+
+function appUrl(path) {
+  return new URL(path, self.registration.scope).href;
+}
 
 self.addEventListener("notificationclick", event => {
   event.notification.close();
@@ -46,7 +50,7 @@ self.addEventListener("install", event => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      await cache.addAll(APP_SHELL);
+      await cache.addAll(APP_SHELL.map(appUrl));
       await self.skipWaiting();
     })()
   );
@@ -98,7 +102,7 @@ async function handleNavigation(request) {
   } catch {
     const cached = await cache.match(request);
     if (cached) return cached;
-    const fallback = await cache.match(OFFLINE_URL);
+    const fallback = await cache.match(appUrl(OFFLINE_PATH));
     return fallback || Response.error();
   }
 }
