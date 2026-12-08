@@ -2190,17 +2190,46 @@ function setupInstallPrompt() {
 
 function setupServiceWorker() {
   if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    window.location.reload();
-  }, { once: true });
+  if (navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      window.location.reload();
+    }, { once: true });
+  }
 
   window.addEventListener("load", () => {
     const serviceWorkerUrl = new URL("./service-worker.js", document.baseURI);
-    navigator.serviceWorker.register(serviceWorkerUrl, { updateViaCache: "none" })
-      .then(registration => registration.update())
-      .catch(error => {
-        showToast(`Mode offline gagal diperbarui: ${error.message}`);
-      });
+    let registration = null;
+    let registrationAttempt = null;
+
+    const registerOrUpdate = () => {
+      if (!navigator.onLine) return;
+      if (registration) {
+        registration.update().catch(error => {
+          console.error("Service worker update check failed.", error);
+          showToast(`Pemeriksaan update gagal: ${error.message}`, "warning");
+        });
+        return;
+      }
+      if (registrationAttempt) return;
+
+      registrationAttempt = navigator.serviceWorker
+        .register(serviceWorkerUrl, { updateViaCache: "none" })
+        .then(value => {
+          registration = value;
+        })
+        .catch(error => {
+          console.error("Service worker registration failed.", error);
+          if (navigator.onLine) {
+            showToast(`Mode offline gagal disiapkan: ${error.message}`, "warning");
+          }
+        })
+        .finally(() => {
+          registrationAttempt = null;
+        });
+    };
+
+    window.addEventListener("online", registerOrUpdate);
+    registerOrUpdate();
   });
 }
 
