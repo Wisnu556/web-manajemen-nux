@@ -4,7 +4,7 @@
    menerima versi baru, bukan versi lama dari cache.
    ========================================================================= */
 
-const CACHE_VERSION = "v41";
+const CACHE_VERSION = "v42";
 const CACHE_NAME = `kumpulan-tugas-${CACHE_VERSION}`;
 
 /* Semua path relatif terhadap lokasi service worker agar tetap benar saat
