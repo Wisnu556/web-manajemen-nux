@@ -2456,7 +2456,20 @@ function registerEventListeners() {
   });
 }
 
+function enableLowMemoryMode() {
+  const isTouchDevice = window.matchMedia("(pointer: coarse)").matches;
+  // deviceMemory is rounded down, so a 6 GB phone may report 4 GB.
+  const hasLowMemory = Number.isFinite(navigator.deviceMemory) && navigator.deviceMemory <= 4;
+  const hasFewCores = Number.isFinite(navigator.hardwareConcurrency) &&
+    navigator.hardwareConcurrency <= 4;
+
+  if (isTouchDevice && (hasLowMemory || hasFewCores)) {
+    document.documentElement.dataset.performance = "lite";
+  }
+}
+
 function init() {
+  enableLowMemoryMode();
   ui.today.textContent = todayFormatter.format(new Date());
   applyTheme(currentTheme(), false);
 
