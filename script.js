@@ -106,7 +106,7 @@ const ui = {
   financeView: document.querySelector("#finance-view"),
   scheduleView: document.querySelector("#schedule-view"),
   scheduleClassCount: document.querySelector("#schedule-class-count"),
-  scheduleTaskCount: document.querySelector("#schedule-task-count"),
+  scheduleAgendaCount: document.querySelector("#schedule-agenda-count"),
   scheduleTodayCount: document.querySelector("#schedule-today-count"),
   classScheduleForm: document.querySelector("#class-schedule-form"),
   scheduleSubject: document.querySelector("#schedule-subject"),
@@ -118,15 +118,14 @@ const ui = {
   classScheduleSubmit: document.querySelector("#class-schedule-submit"),
   classScheduleList: document.querySelector("#class-schedule-list"),
   classScheduleEmpty: document.querySelector("#class-schedule-empty"),
-  taskAgendaForm: document.querySelector("#task-agenda-form"),
-  agendaTask: document.querySelector("#agenda-task"),
-  agendaTaskHint: document.querySelector("#agenda-task-hint"),
+  agendaForm: document.querySelector("#schedule-agenda-form"),
+  agendaTitle: document.querySelector("#agenda-title"),
   agendaDate: document.querySelector("#agenda-date"),
   agendaStart: document.querySelector("#agenda-start"),
   agendaEnd: document.querySelector("#agenda-end"),
-  taskAgendaSubmit: document.querySelector("#task-agenda-submit"),
-  taskAgendaList: document.querySelector("#task-agenda-list"),
-  taskAgendaEmpty: document.querySelector("#task-agenda-empty"),
+  agendaSubmit: document.querySelector("#agenda-submit"),
+  agendaList: document.querySelector("#agenda-list"),
+  agendaEmpty: document.querySelector("#agenda-empty"),
   financeForm: document.querySelector("#finance-form"),
   financeType: document.querySelector("#finance-type"),
   financeAmount: document.querySelector("#finance-amount"),
@@ -161,9 +160,12 @@ let todos = [];
 let activeFilter = "all";
 let editingId = null;
 let weeklyClasses = [];
-let taskAgenda = [];
+let scheduleAgenda = [];
 let editingClassId = null;
 let editingAgendaId = null;
+let visibleAppView = "tasks";
+let appViewTransitionToken = 0;
+let pendingViewExit = null;
 let toastTimer = null;
 let searchTimer = null;
 let categorySignature = "";
@@ -411,11 +413,17 @@ function normalizeWeeklyClass(raw) {
   };
 }
 
-function normalizeTaskAgendaItem(raw) {
+function normalizeScheduleAgendaItem(raw, taskList) {
+  const legacyTask = typeof raw?.todoId === "string"
+    ? taskList.find(todo => todo.id === raw.todoId)
+    : null;
+  const title = (
+    typeof raw?.title === "string" ? raw.title.trim() : ""
+  ) || legacyTask?.text || (raw?.todoId ? "Kegiatan sebelumnya" : "");
   if (
     !raw ||
     typeof raw.id !== "string" ||
-    typeof raw.todoId !== "string" ||
+    !title ||
     !isScheduleDate(raw.date) ||
     !isScheduleTime(raw.start) ||
     !isScheduleTime(raw.end) ||
@@ -423,21 +431,24 @@ function normalizeTaskAgendaItem(raw) {
   ) {
     return null;
   }
-  return { id: raw.id, todoId: raw.todoId, date: raw.date, start: raw.start, end: raw.end };
+  return { id: raw.id, title, date: raw.date, start: raw.start, end: raw.end };
 }
 
 function loadSchedule() {
   const saved = readJsonKey(STORAGE.schedule, {});
+  const savedAgenda = Array.isArray(saved?.agenda) ? saved.agenda : [];
+  const agenda = savedAgenda.map(item => normalizeScheduleAgendaItem(item, todos)).filter(Boolean);
   return {
     classes: Array.isArray(saved?.classes) ? saved.classes.map(normalizeWeeklyClass).filter(Boolean) : [],
-    agenda: Array.isArray(saved?.agenda) ? saved.agenda.map(normalizeTaskAgendaItem).filter(Boolean) : []
+    agenda,
+    migrated: savedAgenda.some(item => item && typeof item === "object" && "todoId" in item)
   };
 }
 
 function saveSchedule() {
   writeKey(
     STORAGE.schedule,
-    JSON.stringify({ classes: weeklyClasses, agenda: taskAgenda }),
+    JSON.stringify({ classes: weeklyClasses, agenda: scheduleAgenda }),
     "Jadwal tidak dapat disimpan di browser."
   );
 }
@@ -745,18 +756,7 @@ function renderTodos() {
 }
 
 /* --- Jadwal ------------------------------------------------------------ */
-function syncScheduleTaskOptions() {
-  const selected = ui.agendaTask.value;
-  ui.agendaTask.replaceChildren(new Option("Pilih tugas", ""));
-  for (const todo of todos) {
-    const label = `${todo.text}${todo.completed ? " · Selesai" : ""}`;
-    ui.agendaTask.add(new Option(label, todo.id));
-  }
-  ui.agendaTask.value = todos.some(todo => todo.id === selected) ? selected : "";
-  ui.agendaTask.disabled = todos.length === 0;
-  ui.taskAgendaSubmit.disabled = todos.length === 0;
-  ui.agendaTaskHint.hidden = todos.length > 0;
-
+function syncScheduleSubjectOptions() {
   const subjects = [...new Set(todos.map(todo => todo.category.trim()).filter(Boolean))]
     .sort((a, b) => a.localeCompare(b, "id"));
   ui.scheduleSubjectOptions.replaceChildren(...subjects.map(subject => new Option(subject)));
@@ -790,47 +790,39 @@ function createWeeklyClassItem(entry) {
   return item;
 }
 
-function createTaskAgendaItem(entry) {
+function createAgendaItem(entry) {
   const item = el("li", "schedule-list-item");
   item.append(el("span", "schedule-time", `${entry.start}–${entry.end}`));
 
   const content = el("div", "schedule-item-copy");
-  const todo = todos.find(task => task.id === entry.todoId);
-  content.append(el("strong", "", todo?.text || "Tugas tidak ditemukan"));
-  content.append(
-    el(
-      "span",
-      "",
-      `${formatDate(entry.date)}${todo?.completed ? " · Selesai" : ""}`
-    )
-  );
+  content.append(el("strong", "", entry.title));
+  content.append(el("span", "", formatDate(entry.date)));
 
   const actions = el("div", "schedule-item-actions");
   const edit = el("button", "small-button", "Edit");
   edit.type = "button";
-  edit.setAttribute("aria-label", `Edit agenda ${todo?.text || "tugas"}`);
-  edit.disabled = !todo;
-  edit.addEventListener("click", () => startEditTaskAgenda(entry));
+  edit.setAttribute("aria-label", `Edit agenda ${entry.title}`);
+  edit.addEventListener("click", () => startEditAgenda(entry));
   const remove = el("button", "small-button delete-button", "Hapus");
   remove.type = "button";
-  remove.setAttribute("aria-label", `Hapus agenda ${todo?.text || "tugas"}`);
-  remove.addEventListener("click", () => deleteTaskAgenda(entry));
+  remove.setAttribute("aria-label", `Hapus agenda ${entry.title}`);
+  remove.addEventListener("click", () => deleteAgenda(entry));
   actions.append(edit, remove);
   item.append(content, actions);
   return item;
 }
 
 function renderSchedule() {
-  syncScheduleTaskOptions();
+  syncScheduleSubjectOptions();
   const today = getLocalTodayValue();
   const jsDay = new Date().getDay();
   const todayDay = jsDay === 0 ? 7 : jsDay;
 
   ui.scheduleClassCount.textContent = String(weeklyClasses.length);
-  ui.scheduleTaskCount.textContent = String(taskAgenda.length);
+  ui.scheduleAgendaCount.textContent = String(scheduleAgenda.length);
   ui.scheduleTodayCount.textContent = String(
     weeklyClasses.filter(entry => entry.day === todayDay).length +
-    taskAgenda.filter(entry => entry.date === today).length
+    scheduleAgenda.filter(entry => entry.date === today).length
   );
 
   const classEntries = [...weeklyClasses].sort((a, b) =>
@@ -842,14 +834,14 @@ function renderSchedule() {
   ui.classScheduleList.hidden = classEntries.length === 0;
   ui.classScheduleEmpty.hidden = classEntries.length > 0;
 
-  const agendaEntries = [...taskAgenda].sort((a, b) =>
+  const agendaEntries = [...scheduleAgenda].sort((a, b) =>
     a.date.localeCompare(b.date) || a.start.localeCompare(b.start)
   );
   const agendaFragment = document.createDocumentFragment();
-  agendaEntries.forEach(entry => agendaFragment.append(createTaskAgendaItem(entry)));
-  ui.taskAgendaList.replaceChildren(agendaFragment);
-  ui.taskAgendaList.hidden = agendaEntries.length === 0;
-  ui.taskAgendaEmpty.hidden = agendaEntries.length > 0;
+  agendaEntries.forEach(entry => agendaFragment.append(createAgendaItem(entry)));
+  ui.agendaList.replaceChildren(agendaFragment);
+  ui.agendaList.hidden = agendaEntries.length === 0;
+  ui.agendaEmpty.hidden = agendaEntries.length > 0;
 }
 
 function resetWeeklyClassForm() {
@@ -911,21 +903,26 @@ async function deleteWeeklyClass(entry) {
   showToast("Jadwal mata kuliah dihapus", "warning");
 }
 
-function resetTaskAgendaForm() {
+function resetAgendaForm() {
   editingAgendaId = null;
-  ui.taskAgendaForm.reset();
+  ui.agendaForm.reset();
   ui.agendaDate.value = getLocalTodayValue();
-  ui.taskAgendaSubmit.textContent = "Jadwalkan tugas";
+  ui.agendaSubmit.textContent = "Tambah agenda";
 }
 
-function submitTaskAgenda(event) {
+function submitAgenda(event) {
   event.preventDefault();
-  const todoId = ui.agendaTask.value;
+  const title = ui.agendaTitle.value.trim();
   const date = ui.agendaDate.value;
   const start = ui.agendaStart.value;
   const end = ui.agendaEnd.value;
-  if (!todos.some(todo => todo.id === todoId) || !isScheduleDate(date) || !isScheduleTime(start) || !isScheduleTime(end)) {
-    showToast("Pilih tugas, tanggal, dan waktu yang valid.", "warning");
+  if (
+    !title ||
+    !isScheduleDate(date) ||
+    !isScheduleTime(start) ||
+    !isScheduleTime(end)
+  ) {
+    showToast("Lengkapi agenda, tanggal, dan waktu yang valid.", "warning");
     return;
   }
   if (end <= start) {
@@ -935,50 +932,41 @@ function submitTaskAgenda(event) {
   }
 
   if (editingAgendaId) {
-    const entry = taskAgenda.find(item => item.id === editingAgendaId);
-    if (entry) Object.assign(entry, { todoId, date, start, end });
-    showToast("Agenda tugas diperbarui");
+    const entry = scheduleAgenda.find(item => item.id === editingAgendaId);
+    if (entry) Object.assign(entry, { title, date, start, end });
+    showToast("Agenda diperbarui");
   } else {
-    taskAgenda.push({ id: createId(), todoId, date, start, end });
-    showToast("Tugas berhasil dijadwalkan");
+    scheduleAgenda.push({ id: createId(), title, date, start, end });
+    showToast("Agenda ditambahkan");
   }
 
   saveSchedule();
-  resetTaskAgendaForm();
+  resetAgendaForm();
   renderSchedule();
 }
 
-function startEditTaskAgenda(entry) {
+function startEditAgenda(entry) {
   editingAgendaId = entry.id;
-  ui.agendaTask.value = entry.todoId;
+  ui.agendaTitle.value = entry.title;
   ui.agendaDate.value = entry.date;
   ui.agendaStart.value = entry.start;
   ui.agendaEnd.value = entry.end;
-  ui.taskAgendaSubmit.textContent = "Simpan agenda";
-  ui.agendaTask.focus();
+  ui.agendaSubmit.textContent = "Simpan agenda";
+  ui.agendaTitle.focus();
 }
 
-async function deleteTaskAgenda(entry) {
-  const todo = todos.find(task => task.id === entry.todoId);
+async function deleteAgenda(entry) {
   const confirmed = await openConfirm({
-    title: "Hapus agenda tugas?",
-    message: `Jadwal untuk "${todo?.text || "tugas"}" akan dihapus. Tugasnya sendiri tidak terhapus.`,
+    title: "Hapus agenda?",
+    message: `Agenda "${entry.title}" akan dihapus.`,
     confirmLabel: "Hapus agenda"
   });
   if (!confirmed) return;
-  taskAgenda = taskAgenda.filter(item => item.id !== entry.id);
-  if (editingAgendaId === entry.id) resetTaskAgendaForm();
+  scheduleAgenda = scheduleAgenda.filter(item => item.id !== entry.id);
+  if (editingAgendaId === entry.id) resetAgendaForm();
   saveSchedule();
   renderSchedule();
-  showToast("Agenda tugas dihapus", "warning");
-}
-
-function removeAgendaForTasks(taskIds) {
-  const removedIds = new Set(taskIds);
-  const remaining = taskAgenda.filter(entry => !removedIds.has(entry.todoId));
-  if (remaining.length === taskAgenda.length) return;
-  taskAgenda = remaining;
-  saveSchedule();
+  showToast("Agenda dihapus", "warning");
 }
 
 /* --- Modul keuangan ----------------------------------------------------- */
@@ -989,18 +977,60 @@ function setActiveView(view) {
     schedule: ui.scheduleView
   };
   if (!views[view]) view = "tasks";
-  document.body.dataset.appView = view;
-  Object.entries(views).forEach(([name, element]) => {
-    element.hidden = name !== view;
-  });
-  document.querySelector(".closing-note").hidden = view !== "tasks";
   ui.appTabs.forEach(button => {
     const active = button.dataset.view === view;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-selected", String(active));
   });
-  if (view === "finance") renderFinance();
-  if (view === "schedule") renderSchedule();
+
+  const cancelPendingExit = () => {
+    if (!pendingViewExit) return;
+    pendingViewExit.element.removeEventListener("animationend", pendingViewExit.handler);
+    pendingViewExit = null;
+  };
+  const showView = () => {
+    document.body.dataset.appView = view;
+    document.querySelector(".closing-note").hidden = view !== "tasks";
+    if (view === "finance") renderFinance();
+    if (view === "schedule") renderSchedule();
+  };
+
+  if (view === visibleAppView) {
+    appViewTransitionToken += 1;
+    cancelPendingExit();
+    const currentView = views[visibleAppView];
+    currentView.classList.remove("is-view-exiting");
+    currentView.inert = false;
+    showView();
+    return;
+  }
+
+  cancelPendingExit();
+  const transitionToken = ++appViewTransitionToken;
+  const currentView = views[visibleAppView];
+  currentView.classList.remove("is-view-entering", "is-view-exiting");
+  currentView.inert = true;
+  void currentView.offsetWidth;
+  currentView.classList.add("is-view-exiting");
+
+  const finishExit = event => {
+    if (event.target !== currentView || event.animationName !== "view-exit") return;
+    currentView.removeEventListener("animationend", finishExit);
+    pendingViewExit = null;
+    if (transitionToken !== appViewTransitionToken) return;
+
+    currentView.hidden = true;
+    currentView.classList.remove("is-view-exiting");
+    const nextView = views[view];
+    nextView.hidden = false;
+    nextView.inert = false;
+    visibleAppView = view;
+    showView();
+    void nextView.offsetWidth;
+    nextView.classList.add("is-view-entering");
+  };
+  pendingViewExit = { element: currentView, handler: finishExit };
+  currentView.addEventListener("animationend", finishExit);
 }
 
 function transactionMatchesMonth(transaction) {
@@ -1638,7 +1668,6 @@ async function deleteTodo(todo) {
   });
   if (!confirmed) return;
   todos = todos.filter(entry => entry.id !== todo.id);
-  removeAgendaForTasks([todo.id]);
   if (editingId === todo.id) resetForm();
   saveTodos();
   renderTodos();
@@ -1715,9 +1744,7 @@ async function clearCompleted() {
   const editingTodoWasCompleted = editingId
     ? todos.some(todo => todo.id === editingId && todo.completed)
     : false;
-  const removedTaskIds = todos.filter(todo => todo.completed).map(todo => todo.id);
   todos = todos.filter(todo => !todo.completed);
-  removeAgendaForTasks(removedTaskIds);
   if (editingTodoWasCompleted) resetForm();
   saveTodos();
   renderTodos();
@@ -2163,17 +2190,24 @@ function setupInstallPrompt() {
 
 function setupServiceWorker() {
   if (!("serviceWorker" in navigator) || !window.isSecureContext) return;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    window.location.reload();
+  }, { once: true });
+
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./service-worker.js").catch(error => {
-      showToast(`Mode offline gagal disiapkan: ${error.message}`);
-    });
+    const serviceWorkerUrl = new URL("./service-worker.js", document.baseURI);
+    navigator.serviceWorker.register(serviceWorkerUrl, { updateViaCache: "none" })
+      .then(registration => registration.update())
+      .catch(error => {
+        showToast(`Mode offline gagal diperbarui: ${error.message}`);
+      });
   });
 }
 
 /* --- 13. Inisialisasi --------------------------------------------------- */
 function registerEventListeners() {
   [ui.confirmDialog, ui.categoryPicker, ui.datePicker].forEach(dialog => {
-    dialog.addEventListener("animationend", event => {
+    dialog.addEventListener("transitionend", event => {
       if (event.target === dialog) dialog.classList.remove("is-opening");
     });
   });
@@ -2201,7 +2235,7 @@ function registerEventListeners() {
     button.addEventListener("click", () => setActiveView(button.dataset.view));
   });
   ui.classScheduleForm.addEventListener("submit", submitWeeklyClass);
-  ui.taskAgendaForm.addEventListener("submit", submitTaskAgenda);
+  ui.agendaForm.addEventListener("submit", submitAgenda);
   ui.financeForm.addEventListener("submit", submitFinanceForm);
   ui.budgetForm.addEventListener("submit", submitBudget);
   ui.categoryForm.addEventListener("submit", submitCategory);
@@ -2283,8 +2317,7 @@ function registerEventListeners() {
     ui.financeCategory,
     ui.financeCategoryFilter,
     ui.budgetCategory,
-    ui.scheduleDay,
-    ui.agendaTask
+    ui.scheduleDay
   ].forEach(select => {
     select?.addEventListener("pointerdown", event => {
       if (!ui.categoryPicker?.showModal) return;
@@ -2333,7 +2366,8 @@ function init() {
 
   const savedSchedule = loadSchedule();
   weeklyClasses = savedSchedule.classes;
-  taskAgenda = savedSchedule.agenda;
+  scheduleAgenda = savedSchedule.agenda;
+  if (savedSchedule.migrated) saveSchedule();
   ui.agendaDate.value = getLocalTodayValue();
   renderSchedule();
 
