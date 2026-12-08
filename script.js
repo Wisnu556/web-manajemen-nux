@@ -25,6 +25,7 @@ const CONFIG = {
 const STORAGE = {
   todos: "ruang-tugas-items",
   finances: "ruang-harian-finances",
+  schedule: "ruang-harian-schedule",
   theme: "ruang-tugas-theme",
   reminders: "ruang-tugas-reminders",
   lastSyncedUser: "ruang-tugas-last-synced-user",
@@ -33,6 +34,7 @@ const STORAGE = {
 
 const PRIORITIES = ["high", "normal", "low"];
 const PRIORITY_LABEL = { high: "Penting", normal: "Normal", low: "Santai" };
+const SCHEDULE_DAYS = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const CLOUD_ENABLED = Boolean(CONFIG.supabaseUrl && CONFIG.supabaseAnonKey);
 
 /* --- 2. Referensi elemen ------------------------------------------------
@@ -62,6 +64,8 @@ const ui = {
   filters: document.querySelectorAll(".filter"),
   search: document.querySelector("#search-input"),
   categoryFilter: document.querySelector("#category-filter"),
+  categoryOverview: document.querySelector("#category-overview"),
+  categoryOverviewGrid: document.querySelector("#category-overview-grid"),
   toast: document.querySelector("#toast"),
   today: document.querySelector("#today"),
   themeToggle: document.querySelector("#theme-toggle"),
@@ -100,6 +104,29 @@ const ui = {
   appTabs: document.querySelectorAll(".app-tab"),
   tasksView: document.querySelector("#tasks-view"),
   financeView: document.querySelector("#finance-view"),
+  scheduleView: document.querySelector("#schedule-view"),
+  scheduleClassCount: document.querySelector("#schedule-class-count"),
+  scheduleTaskCount: document.querySelector("#schedule-task-count"),
+  scheduleTodayCount: document.querySelector("#schedule-today-count"),
+  classScheduleForm: document.querySelector("#class-schedule-form"),
+  scheduleSubject: document.querySelector("#schedule-subject"),
+  scheduleSubjectOptions: document.querySelector("#schedule-subject-options"),
+  scheduleDay: document.querySelector("#schedule-day"),
+  scheduleStart: document.querySelector("#schedule-start"),
+  scheduleEnd: document.querySelector("#schedule-end"),
+  scheduleLocation: document.querySelector("#schedule-location"),
+  classScheduleSubmit: document.querySelector("#class-schedule-submit"),
+  classScheduleList: document.querySelector("#class-schedule-list"),
+  classScheduleEmpty: document.querySelector("#class-schedule-empty"),
+  taskAgendaForm: document.querySelector("#task-agenda-form"),
+  agendaTask: document.querySelector("#agenda-task"),
+  agendaTaskHint: document.querySelector("#agenda-task-hint"),
+  agendaDate: document.querySelector("#agenda-date"),
+  agendaStart: document.querySelector("#agenda-start"),
+  agendaEnd: document.querySelector("#agenda-end"),
+  taskAgendaSubmit: document.querySelector("#task-agenda-submit"),
+  taskAgendaList: document.querySelector("#task-agenda-list"),
+  taskAgendaEmpty: document.querySelector("#task-agenda-empty"),
   financeForm: document.querySelector("#finance-form"),
   financeType: document.querySelector("#finance-type"),
   financeAmount: document.querySelector("#finance-amount"),
@@ -133,6 +160,10 @@ const ui = {
 let todos = [];
 let activeFilter = "all";
 let editingId = null;
+let weeklyClasses = [];
+let taskAgenda = [];
+let editingClassId = null;
+let editingAgendaId = null;
 let toastTimer = null;
 let searchTimer = null;
 let categorySignature = "";
@@ -196,6 +227,7 @@ function openConfirm({ title, message, confirmLabel = "Lanjutkan", tone = "dange
   ui.confirmIcon.textContent = tone === "warning" ? "?" : "!";
   ui.confirmOk.className = `confirm-ok${tone === "warning" ? " warning" : ""}`;
 
+  ui.confirmDialog.classList.add("is-opening");
   ui.confirmDialog.showModal();
   return new Promise(resolve => {
     const finish = event => {
@@ -343,6 +375,73 @@ function persistTodos() {
   writeKey(STORAGE.todos, JSON.stringify(todos), "Penyimpanan browser penuh atau tidak tersedia.");
 }
 
+function isScheduleTime(value) {
+  return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+function isScheduleDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00`);
+  return !Number.isNaN(date.getTime()) && dateToLocalValue(date) === value;
+}
+
+function normalizeWeeklyClass(raw) {
+  const day = Number(raw?.day);
+  if (
+    !raw ||
+    typeof raw.id !== "string" ||
+    typeof raw.subject !== "string" ||
+    !raw.subject.trim() ||
+    !Number.isInteger(day) ||
+    day < 1 ||
+    day > 7 ||
+    !isScheduleTime(raw.start) ||
+    !isScheduleTime(raw.end) ||
+    raw.end <= raw.start
+  ) {
+    return null;
+  }
+  return {
+    id: raw.id,
+    subject: raw.subject.trim(),
+    day,
+    start: raw.start,
+    end: raw.end,
+    location: typeof raw.location === "string" ? raw.location.trim() : ""
+  };
+}
+
+function normalizeTaskAgendaItem(raw) {
+  if (
+    !raw ||
+    typeof raw.id !== "string" ||
+    typeof raw.todoId !== "string" ||
+    !isScheduleDate(raw.date) ||
+    !isScheduleTime(raw.start) ||
+    !isScheduleTime(raw.end) ||
+    raw.end <= raw.start
+  ) {
+    return null;
+  }
+  return { id: raw.id, todoId: raw.todoId, date: raw.date, start: raw.start, end: raw.end };
+}
+
+function loadSchedule() {
+  const saved = readJsonKey(STORAGE.schedule, {});
+  return {
+    classes: Array.isArray(saved?.classes) ? saved.classes.map(normalizeWeeklyClass).filter(Boolean) : [],
+    agenda: Array.isArray(saved?.agenda) ? saved.agenda.map(normalizeTaskAgendaItem).filter(Boolean) : []
+  };
+}
+
+function saveSchedule() {
+  writeKey(
+    STORAGE.schedule,
+    JSON.stringify({ classes: weeklyClasses, agenda: taskAgenda }),
+    "Jadwal tidak dapat disimpan di browser."
+  );
+}
+
 function normalizeTransaction(raw) {
   if (!raw || typeof raw.id !== "string") return null;
   const amount = Number(raw.amount);
@@ -460,7 +559,7 @@ function getVisibleTodos() {
   return todos.filter(todo => {
     if (activeFilter === "active" && todo.completed) return false;
     if (activeFilter === "completed" && !todo.completed) return false;
-    if (category && todo.category !== category) return false;
+    if (category && todo.category.trim() !== category) return false;
     if (!query) return true;
     return (
       todo.text.toLowerCase().includes(query) ||
@@ -515,7 +614,7 @@ function createTodoItem(todo) {
   return item;
 }
 
-/* Daftar kategori hanya dibangun ulang kalau isinya benar-benar berubah,
+/* Daftar mata kuliah hanya dibangun ulang kalau isinya benar-benar berubah,
    jadi mengetik di kolom pencarian tidak lagi mengacak-acak elemen <select>. */
 function syncCategoryFilter() {
   const categories = [...new Set(todos.map(todo => todo.category.trim()).filter(Boolean))]
@@ -525,9 +624,70 @@ function syncCategoryFilter() {
   categorySignature = signature;
 
   const selected = ui.categoryFilter.value;
-  ui.categoryFilter.replaceChildren(new Option("Semua kategori", ""));
+  ui.categoryFilter.replaceChildren(new Option("Semua mata kuliah", ""));
   categories.forEach(category => ui.categoryFilter.add(new Option(category, category)));
   ui.categoryFilter.value = categories.includes(selected) ? selected : "";
+}
+
+function renderCategoryOverview() {
+  const grouped = new Map();
+  for (const todo of todos) {
+    const category = todo.category.trim();
+    if (!category) continue;
+    if (!grouped.has(category)) grouped.set(category, []);
+    grouped.get(category).push(todo);
+  }
+
+  const categories = [...grouped.keys()].sort((a, b) => a.localeCompare(b, "id"));
+  ui.categoryOverview.hidden = categories.length === 0;
+  if (!categories.length) {
+    ui.categoryOverviewGrid.replaceChildren();
+    return;
+  }
+
+  const summaries = [
+    { name: "Semua mata kuliah", value: "", items: todos },
+    ...categories.map(name => ({ name, value: name, items: grouped.get(name) }))
+  ];
+  const fragment = document.createDocumentFragment();
+
+  for (const summary of summaries) {
+    const completed = summary.items.filter(todo => todo.completed).length;
+    const total = summary.items.length;
+    const progress = total ? Math.round((completed / total) * 100) : 0;
+    const isActive = ui.categoryFilter.value === summary.value;
+    const button = el(
+      "button",
+      `category-summary-card${isActive ? " is-active" : ""}`
+    );
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(isActive));
+    button.setAttribute(
+      "aria-label",
+      `${summary.name}: ${total} tugas, ${completed} selesai (${progress}%). Pilih untuk menyaring daftar.`
+    );
+
+    const heading = el("span", "category-summary-card-heading");
+    heading.append(
+      el("strong", "category-summary-card-name", summary.name),
+      el("span", "category-summary-card-percent", `${progress}%`)
+    );
+
+    const details = el("span", "category-summary-card-details", `${completed} dari ${total} tugas selesai`);
+    const track = el("span", "category-summary-card-track");
+    track.setAttribute("aria-hidden", "true");
+    const fill = el("span", "category-summary-card-fill");
+    fill.style.width = `${progress}%`;
+    track.append(fill);
+    button.append(heading, details, track);
+    button.addEventListener("click", () => {
+      ui.categoryFilter.value = summary.value;
+      renderTodos();
+    });
+    fragment.append(button);
+  }
+
+  ui.categoryOverviewGrid.replaceChildren(fragment);
 }
 
 function updateSummary() {
@@ -567,6 +727,7 @@ function updateEmptyState(visibleCount) {
 
 function renderTodos() {
   syncCategoryFilter();
+  renderCategoryOverview();
   const visible = getVisibleTodos();
 
   itemNodes.clear();
@@ -580,21 +741,266 @@ function renderTodos() {
 
   updateEmptyState(visible.length);
   updateSummary();
+  if (document.body.dataset.appView === "schedule") renderSchedule();
+}
+
+/* --- Jadwal ------------------------------------------------------------ */
+function syncScheduleTaskOptions() {
+  const selected = ui.agendaTask.value;
+  ui.agendaTask.replaceChildren(new Option("Pilih tugas", ""));
+  for (const todo of todos) {
+    const label = `${todo.text}${todo.completed ? " · Selesai" : ""}`;
+    ui.agendaTask.add(new Option(label, todo.id));
+  }
+  ui.agendaTask.value = todos.some(todo => todo.id === selected) ? selected : "";
+  ui.agendaTask.disabled = todos.length === 0;
+  ui.taskAgendaSubmit.disabled = todos.length === 0;
+  ui.agendaTaskHint.hidden = todos.length > 0;
+
+  const subjects = [...new Set(todos.map(todo => todo.category.trim()).filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, "id"));
+  ui.scheduleSubjectOptions.replaceChildren(...subjects.map(subject => new Option(subject)));
+}
+
+function createWeeklyClassItem(entry) {
+  const item = el("li", "schedule-list-item");
+  item.append(el("span", "schedule-time", `${entry.start}–${entry.end}`));
+
+  const content = el("div", "schedule-item-copy");
+  content.append(el("strong", "", entry.subject));
+  content.append(
+    el(
+      "span",
+      "",
+      `${SCHEDULE_DAYS[entry.day - 1]}${entry.location ? ` · ${entry.location}` : ""}`
+    )
+  );
+
+  const actions = el("div", "schedule-item-actions");
+  const edit = el("button", "small-button", "Edit");
+  edit.type = "button";
+  edit.setAttribute("aria-label", `Edit jadwal ${entry.subject}`);
+  edit.addEventListener("click", () => startEditWeeklyClass(entry));
+  const remove = el("button", "small-button delete-button", "Hapus");
+  remove.type = "button";
+  remove.setAttribute("aria-label", `Hapus jadwal ${entry.subject}`);
+  remove.addEventListener("click", () => deleteWeeklyClass(entry));
+  actions.append(edit, remove);
+  item.append(content, actions);
+  return item;
+}
+
+function createTaskAgendaItem(entry) {
+  const item = el("li", "schedule-list-item");
+  item.append(el("span", "schedule-time", `${entry.start}–${entry.end}`));
+
+  const content = el("div", "schedule-item-copy");
+  const todo = todos.find(task => task.id === entry.todoId);
+  content.append(el("strong", "", todo?.text || "Tugas tidak ditemukan"));
+  content.append(
+    el(
+      "span",
+      "",
+      `${formatDate(entry.date)}${todo?.completed ? " · Selesai" : ""}`
+    )
+  );
+
+  const actions = el("div", "schedule-item-actions");
+  const edit = el("button", "small-button", "Edit");
+  edit.type = "button";
+  edit.setAttribute("aria-label", `Edit agenda ${todo?.text || "tugas"}`);
+  edit.disabled = !todo;
+  edit.addEventListener("click", () => startEditTaskAgenda(entry));
+  const remove = el("button", "small-button delete-button", "Hapus");
+  remove.type = "button";
+  remove.setAttribute("aria-label", `Hapus agenda ${todo?.text || "tugas"}`);
+  remove.addEventListener("click", () => deleteTaskAgenda(entry));
+  actions.append(edit, remove);
+  item.append(content, actions);
+  return item;
+}
+
+function renderSchedule() {
+  syncScheduleTaskOptions();
+  const today = getLocalTodayValue();
+  const jsDay = new Date().getDay();
+  const todayDay = jsDay === 0 ? 7 : jsDay;
+
+  ui.scheduleClassCount.textContent = String(weeklyClasses.length);
+  ui.scheduleTaskCount.textContent = String(taskAgenda.length);
+  ui.scheduleTodayCount.textContent = String(
+    weeklyClasses.filter(entry => entry.day === todayDay).length +
+    taskAgenda.filter(entry => entry.date === today).length
+  );
+
+  const classEntries = [...weeklyClasses].sort((a, b) =>
+    a.day - b.day || a.start.localeCompare(b.start)
+  );
+  const classFragment = document.createDocumentFragment();
+  classEntries.forEach(entry => classFragment.append(createWeeklyClassItem(entry)));
+  ui.classScheduleList.replaceChildren(classFragment);
+  ui.classScheduleList.hidden = classEntries.length === 0;
+  ui.classScheduleEmpty.hidden = classEntries.length > 0;
+
+  const agendaEntries = [...taskAgenda].sort((a, b) =>
+    a.date.localeCompare(b.date) || a.start.localeCompare(b.start)
+  );
+  const agendaFragment = document.createDocumentFragment();
+  agendaEntries.forEach(entry => agendaFragment.append(createTaskAgendaItem(entry)));
+  ui.taskAgendaList.replaceChildren(agendaFragment);
+  ui.taskAgendaList.hidden = agendaEntries.length === 0;
+  ui.taskAgendaEmpty.hidden = agendaEntries.length > 0;
+}
+
+function resetWeeklyClassForm() {
+  editingClassId = null;
+  ui.classScheduleForm.reset();
+  ui.classScheduleSubmit.textContent = "Tambah jadwal";
+}
+
+function submitWeeklyClass(event) {
+  event.preventDefault();
+  const subject = ui.scheduleSubject.value.trim();
+  const day = Number(ui.scheduleDay.value);
+  const start = ui.scheduleStart.value;
+  const end = ui.scheduleEnd.value;
+  const location = ui.scheduleLocation.value.trim();
+  if (!subject || !SCHEDULE_DAYS[day - 1] || !isScheduleTime(start) || !isScheduleTime(end)) return;
+  if (end <= start) {
+    showToast("Waktu selesai harus setelah waktu mulai.", "warning");
+    ui.scheduleEnd.focus();
+    return;
+  }
+
+  if (editingClassId) {
+    const entry = weeklyClasses.find(item => item.id === editingClassId);
+    if (entry) Object.assign(entry, { subject, day, start, end, location });
+    showToast("Jadwal mata kuliah diperbarui");
+  } else {
+    weeklyClasses.push({ id: createId(), subject, day, start, end, location });
+    showToast("Jadwal mata kuliah ditambahkan");
+  }
+
+  saveSchedule();
+  resetWeeklyClassForm();
+  renderSchedule();
+}
+
+function startEditWeeklyClass(entry) {
+  editingClassId = entry.id;
+  ui.scheduleSubject.value = entry.subject;
+  ui.scheduleDay.value = String(entry.day);
+  ui.scheduleStart.value = entry.start;
+  ui.scheduleEnd.value = entry.end;
+  ui.scheduleLocation.value = entry.location;
+  ui.classScheduleSubmit.textContent = "Simpan jadwal";
+  ui.scheduleSubject.focus();
+}
+
+async function deleteWeeklyClass(entry) {
+  const confirmed = await openConfirm({
+    title: "Hapus jadwal mata kuliah?",
+    message: `Jadwal ${entry.subject} pada hari ${SCHEDULE_DAYS[entry.day - 1]} akan dihapus.`,
+    confirmLabel: "Hapus jadwal"
+  });
+  if (!confirmed) return;
+  weeklyClasses = weeklyClasses.filter(item => item.id !== entry.id);
+  if (editingClassId === entry.id) resetWeeklyClassForm();
+  saveSchedule();
+  renderSchedule();
+  showToast("Jadwal mata kuliah dihapus", "warning");
+}
+
+function resetTaskAgendaForm() {
+  editingAgendaId = null;
+  ui.taskAgendaForm.reset();
+  ui.agendaDate.value = getLocalTodayValue();
+  ui.taskAgendaSubmit.textContent = "Jadwalkan tugas";
+}
+
+function submitTaskAgenda(event) {
+  event.preventDefault();
+  const todoId = ui.agendaTask.value;
+  const date = ui.agendaDate.value;
+  const start = ui.agendaStart.value;
+  const end = ui.agendaEnd.value;
+  if (!todos.some(todo => todo.id === todoId) || !isScheduleDate(date) || !isScheduleTime(start) || !isScheduleTime(end)) {
+    showToast("Pilih tugas, tanggal, dan waktu yang valid.", "warning");
+    return;
+  }
+  if (end <= start) {
+    showToast("Waktu selesai harus setelah waktu mulai.", "warning");
+    ui.agendaEnd.focus();
+    return;
+  }
+
+  if (editingAgendaId) {
+    const entry = taskAgenda.find(item => item.id === editingAgendaId);
+    if (entry) Object.assign(entry, { todoId, date, start, end });
+    showToast("Agenda tugas diperbarui");
+  } else {
+    taskAgenda.push({ id: createId(), todoId, date, start, end });
+    showToast("Tugas berhasil dijadwalkan");
+  }
+
+  saveSchedule();
+  resetTaskAgendaForm();
+  renderSchedule();
+}
+
+function startEditTaskAgenda(entry) {
+  editingAgendaId = entry.id;
+  ui.agendaTask.value = entry.todoId;
+  ui.agendaDate.value = entry.date;
+  ui.agendaStart.value = entry.start;
+  ui.agendaEnd.value = entry.end;
+  ui.taskAgendaSubmit.textContent = "Simpan agenda";
+  ui.agendaTask.focus();
+}
+
+async function deleteTaskAgenda(entry) {
+  const todo = todos.find(task => task.id === entry.todoId);
+  const confirmed = await openConfirm({
+    title: "Hapus agenda tugas?",
+    message: `Jadwal untuk "${todo?.text || "tugas"}" akan dihapus. Tugasnya sendiri tidak terhapus.`,
+    confirmLabel: "Hapus agenda"
+  });
+  if (!confirmed) return;
+  taskAgenda = taskAgenda.filter(item => item.id !== entry.id);
+  if (editingAgendaId === entry.id) resetTaskAgendaForm();
+  saveSchedule();
+  renderSchedule();
+  showToast("Agenda tugas dihapus", "warning");
+}
+
+function removeAgendaForTasks(taskIds) {
+  const removedIds = new Set(taskIds);
+  const remaining = taskAgenda.filter(entry => !removedIds.has(entry.todoId));
+  if (remaining.length === taskAgenda.length) return;
+  taskAgenda = remaining;
+  saveSchedule();
 }
 
 /* --- Modul keuangan ----------------------------------------------------- */
 function setActiveView(view) {
-  const showFinance = view === "finance";
+  const views = {
+    tasks: ui.tasksView,
+    finance: ui.financeView,
+    schedule: ui.scheduleView
+  };
+  if (!views[view]) view = "tasks";
   document.body.dataset.appView = view;
-  ui.tasksView.hidden = showFinance;
-  ui.financeView.hidden = !showFinance;
-  document.querySelector(".closing-note").hidden = showFinance;
+  Object.entries(views).forEach(([name, element]) => {
+    element.hidden = name !== view;
+  });
+  document.querySelector(".closing-note").hidden = view !== "tasks";
   ui.appTabs.forEach(button => {
     const active = button.dataset.view === view;
     button.classList.toggle("is-active", active);
     button.setAttribute("aria-selected", String(active));
   });
-  if (showFinance) renderFinance();
+  if (view === "finance") renderFinance();
+  if (view === "schedule") renderSchedule();
 }
 
 function transactionMatchesMonth(transaction) {
@@ -669,6 +1075,7 @@ function openCategoryPicker(select) {
     ui.categoryPickerList.append(button);
   }
 
+  ui.categoryPicker.classList.add("is-opening");
   ui.categoryPicker.showModal();
 }
 
@@ -795,6 +1202,7 @@ function openDatePicker(input = ui.due) {
   const selectedDate = input.value ? dateFromLocalValue(input.value) : new Date();
   datePickerMonth = new Date(selectedDate.getFullYear(), selectedDate.getMonth(), 1);
   renderDatePicker();
+  ui.datePicker.classList.add("is-opening");
   ui.datePicker.showModal();
 }
 
@@ -821,6 +1229,7 @@ function openMonthPicker() {
     : new Date();
   datePickerMonth = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth(), 1);
   renderMonthPicker();
+  ui.datePicker.classList.add("is-opening");
   ui.datePicker.showModal();
 }
 
@@ -1213,6 +1622,7 @@ function toggleTodo(todo, completed) {
       itemNodes.set(todo.id, fresh);
     }
     updateSummary();
+    renderCategoryOverview();
   } else {
     renderTodos();
   }
@@ -1228,6 +1638,7 @@ async function deleteTodo(todo) {
   });
   if (!confirmed) return;
   todos = todos.filter(entry => entry.id !== todo.id);
+  removeAgendaForTasks([todo.id]);
   if (editingId === todo.id) resetForm();
   saveTodos();
   renderTodos();
@@ -1304,7 +1715,9 @@ async function clearCompleted() {
   const editingTodoWasCompleted = editingId
     ? todos.some(todo => todo.id === editingId && todo.completed)
     : false;
+  const removedTaskIds = todos.filter(todo => todo.completed).map(todo => todo.id);
   todos = todos.filter(todo => !todo.completed);
+  removeAgendaForTasks(removedTaskIds);
   if (editingTodoWasCompleted) resetForm();
   saveTodos();
   renderTodos();
@@ -1759,6 +2172,12 @@ function setupServiceWorker() {
 
 /* --- 13. Inisialisasi --------------------------------------------------- */
 function registerEventListeners() {
+  [ui.confirmDialog, ui.categoryPicker, ui.datePicker].forEach(dialog => {
+    dialog.addEventListener("animationend", event => {
+      if (event.target === dialog) dialog.classList.remove("is-opening");
+    });
+  });
+
   ui.form.addEventListener("submit", event => {
     event.preventDefault();
     submitForm();
@@ -1781,6 +2200,8 @@ function registerEventListeners() {
   ui.appTabs.forEach(button => {
     button.addEventListener("click", () => setActiveView(button.dataset.view));
   });
+  ui.classScheduleForm.addEventListener("submit", submitWeeklyClass);
+  ui.taskAgendaForm.addEventListener("submit", submitTaskAgenda);
   ui.financeForm.addEventListener("submit", submitFinanceForm);
   ui.budgetForm.addEventListener("submit", submitBudget);
   ui.categoryForm.addEventListener("submit", submitCategory);
@@ -1855,12 +2276,20 @@ function registerEventListeners() {
     moveDatePickerFocus(event.target, offset);
   });
 
-  [ui.priority, ui.categoryFilter, ui.financeType, ui.financeCategory, ui.financeCategoryFilter, ui.budgetCategory].forEach(select => {
+  [
+    ui.priority,
+    ui.categoryFilter,
+    ui.financeType,
+    ui.financeCategory,
+    ui.financeCategoryFilter,
+    ui.budgetCategory,
+    ui.scheduleDay,
+    ui.agendaTask
+  ].forEach(select => {
     select?.addEventListener("pointerdown", event => {
-      if (window.matchMedia("(max-width: 620px)").matches) {
-        event.preventDefault();
-        openCategoryPicker(select);
-      }
+      if (!ui.categoryPicker?.showModal) return;
+      event.preventDefault();
+      openCategoryPicker(select);
     });
   });
 
@@ -1901,6 +2330,12 @@ function init() {
 
   todos = loadTodos();
   renderTodos();
+
+  const savedSchedule = loadSchedule();
+  weeklyClasses = savedSchedule.classes;
+  taskAgenda = savedSchedule.agenda;
+  ui.agendaDate.value = getLocalTodayValue();
+  renderSchedule();
 
   const finances = loadFinances();
   transactions = finances.transactions;
