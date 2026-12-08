@@ -4,15 +4,18 @@
    menerima versi baru, bukan versi lama dari cache.
    ========================================================================= */
 
-const CACHE_VERSION = "v39";
+const CACHE_VERSION = "v41";
 const CACHE_NAME = `kumpulan-tugas-${CACHE_VERSION}`;
 
 /* Semua path relatif terhadap lokasi service worker agar tetap benar saat
    aplikasi di-host di root domain maupun di dalam subfolder. */
-const APP_SHELL = [
+const CORE_APP_SHELL = [
   "./index.html",
   "./style.css",
-  "./script.js",
+  "./script.js"
+];
+
+const OPTIONAL_APP_ASSETS = [
   "./manifest.webmanifest",
   "./icon.svg",
   "./icon-192.png",
@@ -50,10 +53,34 @@ self.addEventListener("install", event => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      await cache.addAll(
-        APP_SHELL.map(path => new Request(appUrl(path), { cache: "reload" }))
-      );
-      await self.skipWaiting();
+      try {
+        for (const path of CORE_APP_SHELL) {
+          const url = appUrl(path);
+          const response = await fetch(new Request(url, { cache: "reload" }));
+          if (!response.ok) {
+            throw new Error(`Required app file returned HTTP ${response.status}: ${url}`);
+          }
+          await cache.put(url, response);
+        }
+
+        for (const path of OPTIONAL_APP_ASSETS) {
+          const url = appUrl(path);
+          try {
+            const response = await fetch(new Request(url, { cache: "reload" }));
+            if (!response.ok) {
+              throw new Error(`HTTP ${response.status}`);
+            }
+            await cache.put(url, response);
+          } catch (error) {
+            console.warn(`Optional offline asset was not cached: ${url}`, error);
+          }
+        }
+
+        await self.skipWaiting();
+      } catch (error) {
+        await caches.delete(CACHE_NAME);
+        throw error;
+      }
     })()
   );
 });
@@ -96,11 +123,20 @@ async function handleNavigation(request) {
   const cache = await caches.open(CACHE_NAME);
 
   try {
-    const response = await withTimeout(fetch(request), NETWORK_TIMEOUT_MS);
+    const response = await withTimeout(
+      fetch(request, { cache: "no-cache" }),
+      NETWORK_TIMEOUT_MS
+    );
     if (response && response.ok) {
-      cache.put(request, response.clone()).catch(() => {});
+      cache.put(request, response.clone()).catch(error => {
+        console.warn(`Could not update cached page ${request.url}`, error);
+      });
+      return response;
     }
-    return response;
+    const cached = await cache.match(request);
+    if (cached) return cached;
+    const fallback = await cache.match(appUrl(OFFLINE_PATH));
+    return fallback || response;
   } catch {
     const cached = await cache.match(request);
     if (cached) return cached;
@@ -119,9 +155,13 @@ async function networkFirst(request) {
       NETWORK_TIMEOUT_MS
     );
     if (response && response.ok) {
-      cache.put(request, response.clone()).catch(() => {});
+      cache.put(request, response.clone()).catch(error => {
+        console.warn(`Could not update cached asset ${request.url}`, error);
+      });
+      return response;
     }
-    return response;
+    const cached = await cache.match(request);
+    return cached || response;
   } catch {
     const cached = await cache.match(request);
     return cached || Response.error();
