@@ -2234,7 +2234,50 @@ function setupServiceWorker() {
 }
 
 /* --- 13. Inisialisasi --------------------------------------------------- */
+function preventClickAfterTouchScroll() {
+  let activePointer = null;
+  let suppressClick = false;
+
+  document.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.pointerType === "mouse") return;
+    activePointer = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      moved: false
+    };
+    suppressClick = false;
+  }, true);
+
+  document.addEventListener("pointermove", event => {
+    if (!activePointer || event.pointerId !== activePointer.id) return;
+    const deltaX = event.clientX - activePointer.x;
+    const deltaY = event.clientY - activePointer.y;
+    if (deltaX * deltaX + deltaY * deltaY > 144) {
+      activePointer.moved = true;
+    }
+  }, true);
+
+  const finishPointer = event => {
+    if (!activePointer || event.pointerId !== activePointer.id) return;
+    suppressClick = activePointer.moved;
+    activePointer = null;
+  };
+  document.addEventListener("pointerup", finishPointer, true);
+  document.addEventListener("pointercancel", finishPointer, true);
+
+  document.addEventListener("click", event => {
+    if (!suppressClick ||
+        (event.detail === 0 && event.pointerType !== "touch" && event.pointerType !== "pen")) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }, true);
+}
+
 function registerEventListeners() {
+  preventClickAfterTouchScroll();
+
   [ui.confirmDialog, ui.categoryPicker, ui.datePicker].forEach(dialog => {
     dialog.addEventListener("transitionend", event => {
       if (event.target === dialog) dialog.classList.remove("is-opening");
@@ -2349,9 +2392,36 @@ function registerEventListeners() {
     ui.scheduleDay
   ].forEach(select => {
     select?.addEventListener("pointerdown", event => {
-      if (!ui.categoryPicker?.showModal) return;
+      if (!ui.categoryPicker?.showModal || !event.isPrimary) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;
       event.preventDefault();
-      openCategoryPicker(select);
+
+      const startX = event.clientX;
+      const startY = event.clientY;
+      const pointerId = event.pointerId;
+      let moved = false;
+      const cleanup = () => {
+        document.removeEventListener("pointermove", trackMovement, true);
+        document.removeEventListener("pointerup", finishPointer, true);
+        document.removeEventListener("pointercancel", finishPointer, true);
+      };
+      const trackMovement = moveEvent => {
+        if (moveEvent.pointerId !== pointerId) return;
+        const deltaX = moveEvent.clientX - startX;
+        const deltaY = moveEvent.clientY - startY;
+        if (deltaX * deltaX + deltaY * deltaY > 144) moved = true;
+      };
+      const finishPointer = endEvent => {
+        if (endEvent.pointerId !== pointerId) return;
+        cleanup();
+        if (endEvent.type === "pointerup" && !moved) {
+          openCategoryPicker(select);
+        }
+      };
+
+      document.addEventListener("pointermove", trackMovement, true);
+      document.addEventListener("pointerup", finishPointer, true);
+      document.addEventListener("pointercancel", finishPointer, true);
     });
   });
 
