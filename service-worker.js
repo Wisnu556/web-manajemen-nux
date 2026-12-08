@@ -4,7 +4,7 @@
    menerima versi baru, bukan versi lama dari cache.
    ========================================================================= */
 
-const CACHE_VERSION = "v33";
+const CACHE_VERSION = "v38";
 const CACHE_NAME = `kumpulan-tugas-${CACHE_VERSION}`;
 
 /* Semua path relatif terhadap lokasi service worker agar tetap benar saat
@@ -50,7 +50,9 @@ self.addEventListener("install", event => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(CACHE_NAME);
-      await cache.addAll(APP_SHELL.map(appUrl));
+      await cache.addAll(
+        APP_SHELL.map(path => new Request(appUrl(path), { cache: "reload" }))
+      );
       await self.skipWaiting();
     })()
   );
@@ -85,7 +87,7 @@ self.addEventListener("fetch", event => {
     return;
   }
 
-  event.respondWith(staleWhileRevalidate(request));
+  event.respondWith(networkFirst(request));
 });
 
 /* Halaman: coba jaringan dulu supaya pembaruan langsung terlihat, tapi jangan
@@ -107,24 +109,23 @@ async function handleNavigation(request) {
   }
 }
 
-/* Aset statis: layani dari cache seketika, lalu perbarui di latar belakang.
-   Versi lama selalu menunggu jaringan lebih dulu, jadi setiap muat ulang
-   terasa lebih lambat meski isinya tidak berubah. */
-async function staleWhileRevalidate(request) {
+/* Aset aplikasi harus mencoba jaringan dulu agar kode terbaru langsung dipakai.
+   Cache hanya menjadi cadangan saat offline atau jaringan gagal. */
+async function networkFirst(request) {
   const cache = await caches.open(CACHE_NAME);
-  const cached = await cache.match(request);
-
-  const network = fetch(request)
-    .then(response => {
-      if (response && response.ok) {
-        cache.put(request, response.clone()).catch(() => {});
-      }
-      return response;
-    })
-    .catch(() => null);
-
-  if (cached) return cached;
-  return (await network) || Response.error();
+  try {
+    const response = await withTimeout(
+      fetch(request, { cache: "no-cache" }),
+      NETWORK_TIMEOUT_MS
+    );
+    if (response && response.ok) {
+      cache.put(request, response.clone()).catch(() => {});
+    }
+    return response;
+  } catch {
+    const cached = await cache.match(request);
+    return cached || Response.error();
+  }
 }
 
 function withTimeout(promise, ms) {
