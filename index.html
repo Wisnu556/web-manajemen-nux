@@ -188,9 +188,9 @@
 
     <section id="schedule-view" class="schedule-view" aria-label="Pengatur jadwal" hidden>
       <section class="schedule-intro">
-        <p class="eyebrow">JADWAL KULIAH & TUGAS</p>
+        <p class="eyebrow">JADWAL & AGENDA</p>
         <h1>Atur waktu,<br><span>lebih terarah.</span></h1>
-        <p class="intro-copy">Simpan jadwal kuliah mingguan dan tentukan waktu untuk mengerjakan tugas.</p>
+        <p class="intro-copy">Simpan jadwal kuliah mingguan dan atur agenda pribadi seperti tugas, rapat, atau kegiatan lainnya.</p>
       </section>
 
       <section class="schedule-overview" aria-label="Ringkasan jadwal">
@@ -200,18 +200,18 @@
           <span class="summary-caption">slot per minggu</span>
         </div>
         <div class="schedule-summary-card">
-          <span class="summary-label">Tugas terjadwal</span>
-          <strong id="schedule-task-count">0</strong>
-          <span class="summary-caption">agenda tersimpan</span>
+          <span class="summary-label">Agenda tersimpan</span>
+          <strong id="schedule-agenda-count">0</strong>
+          <span class="summary-caption">kegiatan terjadwal</span>
         </div>
         <div class="schedule-summary-card">
           <span class="summary-label">Hari ini</span>
           <strong id="schedule-today-count">0</strong>
-          <span class="summary-caption">jadwal & tugas</span>
+          <span class="summary-caption">jadwal & agenda</span>
         </div>
       </section>
 
-      <section class="schedule-grid" aria-label="Jadwal mingguan dan agenda tugas">
+      <section class="schedule-grid" aria-label="Jadwal mingguan dan agenda kegiatan">
         <section class="schedule-panel" aria-label="Jadwal kuliah mingguan">
           <div class="panel-heading">
             <div>
@@ -258,21 +258,18 @@
           </div>
         </section>
 
-        <section class="schedule-panel" aria-label="Agenda tugas">
+        <section class="schedule-panel" aria-label="Agenda kegiatan">
           <div class="panel-heading">
             <div>
-              <span class="eyebrow">SESUAIKAN DENGAN WAKTUMU</span>
-              <h2>Agenda tugas</h2>
+              <span class="eyebrow">KEGIATAN TERJADWAL</span>
+              <h2>Agenda kegiatan</h2>
             </div>
           </div>
-          <form class="schedule-form task-agenda-form" id="task-agenda-form">
-            <label class="agenda-task-field">
-              <span>Pilih tugas</span>
-              <select id="agenda-task" required>
-                <option value="">Pilih tugas</option>
-              </select>
+          <form class="schedule-form schedule-agenda-form" id="schedule-agenda-form">
+            <label class="agenda-title-field">
+              <span>Nama agenda</span>
+              <input id="agenda-title" type="text" maxlength="80" placeholder="Contoh: Rapat kelompok" required>
             </label>
-            <p class="schedule-hint" id="agenda-task-hint" hidden>Tambahkan tugas terlebih dahulu di tab Tugas.</p>
             <label>
               <span>Tanggal</span>
               <input id="agenda-date" type="date" required>
@@ -285,12 +282,12 @@
               <span>Selesai</span>
               <input id="agenda-end" type="time" required>
             </label>
-            <button class="schedule-submit" id="task-agenda-submit" type="submit">Jadwalkan tugas</button>
+            <button class="schedule-submit" id="agenda-submit" type="submit">Tambah agenda</button>
           </form>
-          <ul class="schedule-list" id="task-agenda-list"></ul>
-          <div class="schedule-empty" id="task-agenda-empty" hidden>
-            <strong>Belum ada tugas terjadwal</strong>
-            <span>Pilih tugas lalu tentukan tanggal dan waktunya.</span>
+          <ul class="schedule-list" id="agenda-list"></ul>
+          <div class="schedule-empty" id="agenda-empty" hidden>
+            <strong>Belum ada agenda</strong>
+            <span>Tambahkan rapat atau kegiatan lain di sini.</span>
           </div>
         </section>
       </section>
